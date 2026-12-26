@@ -1,5 +1,12 @@
 # Surface 2 Linux (resurface2)
 
+![Platform: Microsoft Surface 2 | Tegra 4](https://img.shields.io/badge/platform-Surface%202%20%7C%20Tegra%204-2563eb?style=flat-square)
+![Kernel: 5.17 · grate-linux](https://img.shields.io/badge/kernel-5.17%20%C2%B7%20grate--linux-0f766e?style=flat-square)
+![Boot: UEFI + eMMC dual-boot](https://img.shields.io/badge/boot-UEFI%20%2B%20dual--boot-d97706?style=flat-square)
+![License: MIT](https://img.shields.io/badge/license-MIT-111827?style=flat-square)
+
+![Surface 2 Linux boot and install flow](docs/boot-flow.svg)
+
 Working build notes, configs and scripts for running Linux on the Microsoft
 Surface 2 (NVIDIA Tegra 4 / T114, ARM32).
 
@@ -11,6 +18,18 @@ WiFi from a local HTTP server.
 It also carries a snapshot of the `surface-rt2-linux` build system (USB boot +
 SD card rootfs) under `rt2-linux/`.
 
+## Status
+
+| Area | Status | Notes |
+|---|---|---|
+| Boot chain | Working | `EfiFileChainloader` -> `boot.efi` from the eMMC ESP; hold Volume Down for USB recovery |
+| eMMC install | Working | Installer initramfs pulls `rootfs.img.gz` over WiFi and writes `/dev/mmcblk0p5` |
+| Dual boot | Working | Windows RT BCD entry created with `setup-dualboot2.cmd` |
+| WiFi | Working | Marvell SD8797 via `mwifiex_sdio` (`mlan0`) with the `mrvl/` firmware |
+| Display | Working (caveat) | 1080p via simplefb/sysfb; `DRM_TEGRA` stays disabled; a rare black screen is fixed by a power cycle |
+| Touch / audio / battery | Supported | `atmel_mxt_ts`, WM8962 audio and SBS battery drivers enabled; battery metrics helper in `scripts/` |
+| GPU 3D / camera | Not supported | `DRM_TEGRA` disabled for display stability; camera sensor not supported yet |
+
 ## What is in this repo
 
 | Path | Contents |
@@ -21,6 +40,8 @@ SD card rootfs) under `rt2-linux/`.
 | `scripts/` | Rootfs prep helpers (`config.sh`, `stage.sh`, `addfw.sh`), dual-boot Windows script, battery metrics and Pulse kiosk helper |
 | `rootfs-overlay/` | Files to copy into the Arch Linux ARM rootfs (`wifi-dhcp.service`, WiFi config example) |
 | `rt2-linux/` | Snapshot of the `surface-rt2-linux` repo/DTS/build scripts (USB boot + SD card rootfs flow) |
+| `docs/boot-flow.svg` | Boot chain and eMMC installer flow diagram |
+| `LICENSE` | MIT license for repo scripts, configs and docs |
 
 ## What is NOT in this repo (big files and external downloads)
 
@@ -336,3 +357,11 @@ Marvell `mwifiex_sdio` (`mlan0`) firmware files are in `firmware/mrvl/` and
 https://files.open-rt.party/Linux/Other/sd8797_firmware.zip. Real WiFi PSK and
 the default root password are intentionally left out of this public repo; edit
 the example configs locally.
+
+## License
+
+Repository scripts, configs and documentation are MIT licensed (see `LICENSE`).
+Third-party components keep their own licenses: the `rt2-linux/` snapshot is
+MIT (upstream), `grate-linux` is GPL-2.0 (kernel source is not vendored here;
+included boot files are device boot aids), and Marvell firmware blobs are
+provided for hardware compatibility under their vendor terms.

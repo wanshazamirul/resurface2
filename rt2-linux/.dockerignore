@@ -1,0 +1,8 @@
+output/
+linux/
+.git/
+resources/
+docs/
+*.md
+.vscode/
+.idea/

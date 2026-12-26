@@ -1,0 +1,1 @@
+dtb=tegra114-microsoft-surface-2.dtb root=/dev/mmcblk0p5 rootfstype=ext4 console=tty1 cpuidle.off=1 rootwait rw

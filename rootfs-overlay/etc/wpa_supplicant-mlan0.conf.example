@@ -1,0 +1,9 @@
+ctrl_interface=/run/wpa_supplicant
+update_config=1
+country=MY
+
+network={
+    ssid="YOUR_SSID"
+    psk="YOUR_PSK"
+    key_mgmt=WPA-PSK
+}

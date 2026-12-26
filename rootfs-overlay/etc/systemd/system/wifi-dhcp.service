@@ -1,0 +1,12 @@
+[Unit]
+Description=Wait for WiFi mlan0 then DHCP
+After=wpa_supplicant@mlan0.service multi-user.target
+Wants=wpa_supplicant@mlan0.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'i=0; while [ $i -lt 60 ]; do /usr/bin/ip -4 addr show mlan0 2>/dev/null | grep -q "inet " && exit 0; /usr/bin/timeout 12 /usr/bin/dhcpcd -1 -q mlan0 2>/dev/null || /usr/bin/dhcpcd -1 -q mlan0 2>/dev/null || true; /bin/sleep 2; i=$((i+1)); done; exit 0'
+
+[Install]
+WantedBy=multi-user.target

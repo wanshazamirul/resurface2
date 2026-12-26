@@ -1,0 +1,137 @@
+#!/bin/busybox sh
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+exec </dev/console >/dev/console 2>&1
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mount -t proc proc /proc 2>/dev/null || true
+mount -t sysfs sysfs /sys 2>/dev/null || true
+sleep 1
+mkdir -p /mnt/win /mnt/esp
+LOG=""
+say() {
+  echo "$@" > /dev/console 2>/dev/null
+  echo "$@" > /dev/tty1 2>/dev/null
+  echo "S2: $@" > /dev/kmsg 2>/dev/null
+  [ -n "$LOG" ] && echo "$@" >> "$LOG" 2>/dev/null
+}
+die() {
+  say "===================================================="
+  say "ERROR: $*"
+  say "Installer stopped. You can power off now (hold Power 10s)."
+  say "===================================================="
+  while true; do sleep 3600; done
+}
+say "===================================================="
+say "  Surface 2 - Linux eMMC installer (v10 final)"
+say "===================================================="
+i=0
+while [ $i -lt 15 ]; do
+  [ -b /dev/mmcblk0p1 ] && [ -b /dev/mmcblk0p4 ] && [ -b /dev/mmcblk0p5 ] && break
+  i=$((i+1)); sleep 1
+done
+say "block devices:"; ls /dev/mmcblk0* 2>/dev/null >> "$LOG" 2>&1; ls /dev/mmcblk0* > /dev/tty1 2>/dev/null
+say "probing ESP candidates p1/p2/p3 as vfat ro..."
+ESP=""
+for part in /dev/mmcblk0p1 /dev/mmcblk0p2 /dev/mmcblk0p3; do
+  [ -b "$part" ] || continue
+  mkdir -p /mnt/esp
+  MSG=$(mount -t vfat -o ro "$part" /mnt/esp 2>&1); RC=$?
+  say "vfat $part -> rc=$RC ${MSG}"
+  if [ $RC -eq 0 ]; then
+    if [ -d /mnt/esp/EFI ] || [ -d /mnt/esp/efi ]; then
+      ESP="$part"; say "ESP FOUND: $part"; break
+    fi
+    say "$part mounted vfat but no EFI dir"
+    umount /mnt/esp
+  fi
+done
+if [ -z "$ESP" ]; then
+  say "FAT partitions not found; dumping first sector of p1/p2/p3:"
+  for part in /dev/mmcblk0p1 /dev/mmcblk0p2 /dev/mmcblk0p3; do
+    echo "--- $part ---" >> "$LOG"
+    /bin/busybox hexdump -C -n 64 "$part" >> "$LOG" 2>&1
+    /bin/busybox blkid "$part" >> "$LOG" 2>&1
+  done
+  die "no internal ESP found among p1-p3"
+fi
+# remount ESP rw and init log
+umount /mnt/esp
+mount -t vfat "$ESP" /mnt/esp || die "cannot remount ESP rw ($ESP)"
+LOG="/mnt/esp/install-log.txt"
+echo "=== S2 installer v5 log ===" > "$LOG"
+say "ESP mounted rw at $ESP; log at S:\\install-log.txt"
+say "Bringing up WiFi to fetch rootfs from local server..."
+export LD_LIBRARY_PATH=/lib/arm-linux-gnueabihf:/lib:/usr/lib
+K=5.17.0-rc4-next-20220217
+W=/lib/modules/$K/kernel/drivers/net/wireless/marvell/mwifiex
+MSG=$(/bin/busybox insmod $W/mwifiex.ko 2>&1); say "insmod mwifiex rc=$? $MSG"
+MSG=$(/bin/busybox insmod $W/mwifiex_sdio.ko 2>&1); say "insmod mwifiex_sdio rc=$? $MSG"
+sleep 4
+/bin/ifconfig -a > /tmp/ifconfig.txt 2>&1
+cat /tmp/ifconfig.txt >> "$LOG"
+head -n 12 /tmp/ifconfig.txt > /dev/tty1 2>/dev/null
+/bin/ifconfig mlan0 up >> "$LOG" 2>&1; say "ifconfig mlan0 up rc=$?"
+say "starting wpa_supplicant..."
+/usr/bin/wpa_supplicant -B -i mlan0 -c /etc/wpa_supplicant/wpa_supplicant-mlan0.conf -D nl80211 -f /tmp/wpa.log > /tmp/wpa.err 2>&1
+S=$?; say "wpa rc=$S"
+cat /tmp/wpa.err >> "$LOG" 2>&1; cat /tmp/wpa.err > /dev/tty1 2>/dev/null
+sleep 10
+cat /tmp/wpa.log >> "$LOG" 2>&1; tail -n 8 /tmp/wpa.log > /dev/tty1 2>/dev/null
+say "running udhcpc..."
+/bin/udhcpc -i mlan0 -q -n -t 8 -T 2 -s /etc/udhcpc.script > /tmp/udhcpc.log 2>&1
+S=$?; say "udhcpc rc=$S"; cat /tmp/udhcpc.log >> "$LOG"
+/bin/ifconfig mlan0 > /tmp/mlan0.txt 2>&1
+cat /tmp/mlan0.txt >> "$LOG"; cat /tmp/mlan0.txt > /dev/tty1 2>/dev/null
+say "ping local server..."
+/bin/ping -c 1 -W 3 192.168.1.10 > /tmp/ping.log 2>&1
+S=$?; say "ping rc=$S"; cat /tmp/ping.log >> "$LOG"
+if [ $S -ne 0 ]; then die "WiFi ping to 192.168.1.10 failed"; fi
+say "downloading rootfs.img.gz from http://192.168.1.10:8160/rootfs.img.gz ..."
+/bin/wget -O /tmp/rootfs.img.gz http://192.168.1.10:8160/rootfs.img.gz > /tmp/wget.log 2>&1
+S=$?; say "wget rc=$S"; cat /tmp/wget.log >> "$LOG"
+if [ $S -ne 0 ]; then die "wget failed rc=$S"; fi
+SZ=$(/bin/busybox wc -c < /tmp/rootfs.img.gz 2>/dev/null)
+say "downloaded bytes: $SZ"
+[ -n "$SZ" ] && [ "$SZ" -gt 400000000 ] || die "download size too small"
+gzip -t /tmp/rootfs.img.gz 2>/tmp/gztest.log; S=$?
+say "gzip test rc=$S"; cat /tmp/gztest.log >> "$LOG"
+[ $S -ne 0 ] && die "gzip integrity check failed"
+say "Writing to eMMC p5 (~3.1GB)... please wait a few minutes"
+gzip -dc /tmp/rootfs.img.gz | dd of=/dev/mmcblk0p5 bs=1M 2>>"$LOG"
+RC=$?
+sync
+say "write/dd rc=$RC; synced"
+[ $RC -ne 0 ] && die "writing rootfs to p5 failed (rc=$RC)"
+say "Writing boot files to internal ESP..."
+mkdir -p /mnt/esp/backup /mnt/esp/EFI/Linux /mnt/esp/EFI/Boot
+[ -f /mnt/esp/EFI/Microsoft/Boot/bootmgfw.efi ] && cp -n /mnt/esp/EFI/Microsoft/Boot/bootmgfw.efi /mnt/esp/backup/bootmgfw.efi
+[ -f /mnt/esp/EFI/Boot/bootarm.efi ] && cp -n /mnt/esp/EFI/Boot/bootarm.efi /mnt/esp/backup/bootarm.orig.efi
+cp -f /bootfiles/boot.efi /mnt/esp/boot.efi || die "copy boot.efi failed"
+cp -f /bootfiles/tegra114-microsoft-surface-2.dtb /mnt/esp/tegra114-microsoft-surface-2.dtb || die "copy dtb failed"
+cp -f /bootfiles/cmdline.txt /mnt/esp/cmdline.txt || die "copy cmdline failed"
+cp -f /bootfiles/startup.nsh /mnt/esp/startup.nsh || die "copy startup.nsh failed"
+cp -f /bootfiles/EfiFileChainloader.efi /mnt/esp/EfiFileChainloader.efi || die "copy chainloader failed"
+cp -f /bootfiles/EfiFileChainloader.efi /mnt/esp/EFI/Linux/bootloader.efi || die "copy EFI/Linux/bootloader failed"
+cp -f /bootfiles/EfiFileChainloader.efi /mnt/esp/EFI/Boot/BOOTARM.EFI || die "copy BOOTARM failed"
+cp -f /bootfiles/setup-dualboot.cmd /mnt/esp/setup-dualboot.cmd || true
+# offline switch to usable internal boot chain: back up Windows BCD, copy proven USB BCD + test.efi
+if [ -f /mnt/esp/EFI/Microsoft/Boot/BCD ] && [ ! -f /mnt/esp/EFI/Microsoft/Boot/BCD.winbackup ]; then
+  cp -f /mnt/esp/EFI/Microsoft/Boot/BCD /mnt/esp/EFI/Microsoft/Boot/BCD.winbackup
+fi
+mkdir -p /mnt/esp/EFI/Microsoft/Boot
+cp -f /bootfiles/bcd /mnt/esp/EFI/Microsoft/Boot/BCD || die "copy internal BCD failed"
+cp -f /bootfiles/test.efi /mnt/esp/test.efi || die "copy internal test.efi failed"
+say "Internal boot chain set: test.efi + BCD (Windows BCD backed up as BCD.winbackup)"
+
+cp -f /bootfiles/boot.efi /mnt/esp/backup/boot.efi
+cp -f /bootfiles/tegra114-microsoft-surface-2.dtb /mnt/esp/backup/
+cp -f /bootfiles/cmdline.txt /mnt/esp/backup/
+sync
+umount /mnt/esp
+umount /mnt/win
+sync
+say "===================================================="
+say " DONE! Linux rootfs on eMMC p5 + boot files on ESP."
+say " Remove USB. Boot Windows RT, run S:\\setup-dualboot.cmd as admin."
+say "===================================================="
+sleep 8
+poweroff -f

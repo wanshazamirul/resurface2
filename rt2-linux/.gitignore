@@ -1,0 +1,20 @@
+# Build artifacts
+output/*
+!output/.gitkeep
+linux/
+
+# Resources (large binary files — downloaded at build time)
+resources/*
+!resources/.gitkeep
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
